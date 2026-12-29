@@ -7,9 +7,9 @@ Cuts out backgrounds, enlarges, crops, corrects and labels pictures, one or hund
 These come before every feature. When a rule and a feature disagree, the feature goes.
 
 1. **An original is only read.** No picture that is open in the app is ever the place of an export, whatever name is chosen; the export gets a number instead.
-2. **Nothing in the target folder is replaced without a yes.** The yes counts for exactly the files that were there when the app asked: same name, same file, same time of change. They go to the Trash. Anything that turns up later is kept, and the export gets a number.
-3. **An export is written as a new file, read back, and only then gets its name**, in one step. A stop or a crash leaves no half picture under a real name.
-4. **Pictures are never mixed up.** Each export carries its own picture, steps and name from beginning to end. When a file is no longer the one that was opened (size, time, file number), it is not exported, and the app says so.
+2. **Nothing in the target folder is replaced without a yes.** The yes counts for exactly the files that were there when the app asked: same name, same file, same time of change. They go to the Trash. Anything that turns up later is kept, and the export gets a number, never one that another picture of the same export is called by. Pictures that are opened while an export runs count as originals too.
+3. **An export is written as a new file, read back, and only then gets its name**, in one step. A stop or a crash leaves no half picture under a real name. (On a disk that cannot give a name only when it is free, such as exFAT, the name is first taken with an empty file; a crash in that moment leaves the empty file.) A stop waits until what is just being written is complete or gone, at most 10 seconds for a disk that does not answer. Halves that a crash left are hidden files, `.novrin-studio-partial-…`; the next export into the folder takes them away.
+4. **Pictures are never mixed up.** Each export carries its own picture, steps and name from beginning to end. When a file is no longer the one that was opened (size, time, file number; not the number of the disk, which macOS changes), it is not exported, and the app says so.
 5. **Exports hold no photo data**: place, time, camera, serial numbers, names. They are built from dots alone. Two switches, off at every start, add "Camera and date" and "Place"; also then only from a list of known fields, never serial numbers or an owner's name. The colour profile is one of the Mac's own, never the one in the file, because screenshots carry the name of the display. Dots that were made clear keep no colour, so a removed background cannot be brought back. (HEIC is not exact to the dot: at the edge of the subject a few clear dots get a trace of its colour.)
 6. **What goes wrong is listed**, picture by picture, with the reason. A picture that failed has no export.
 7. **Nothing is invented.** No parts of a picture are made up, no faces or bodies are changed. Enlarging only calculates between the dots that are there.
@@ -116,7 +116,7 @@ Kept in `~/Library/Application Support/Novrin Studio/recipes.json`:
 ```
 
 - Every number is brought into its range when it is read. A missing field gets its standard. `version` goes up with every change.
-- A file from a newer version is left alone: recipes can then be used in this run but are not saved, and the app says so. A damaged file is moved aside, never deleted.
+- A file from a newer version is left alone: recipes can then be used in this run but are not saved, and the app says so. A damaged file is moved aside, never deleted, and as long as it lies there the app throws away none of its copied or pasted pictures.
 - Pictures for backgrounds and watermarks are copied into the app's folder under their SHA-256, so a recipe keeps working when the file is moved. When one is missing, the export of that picture fails and says why.
 
 ## Limits
@@ -131,7 +131,7 @@ A pattern with `{name}`, `{number}`, `{date}`, `{width}` and `{height}`. `/`, `:
 
 ## Where the work lives
 
-The list of open pictures with their steps and strokes is saved two seconds after a change into the app's folder. After a crash it is opened again. After a normal end it is gone; when something was changed and not exported, the app asks first, and can keep everything for the next time. Pictures that were moved or changed meanwhile are named and left out. Pasted pictures and those that come from Photos or Mail have no file of their own; they are kept in the app's folder until then.
+The list of open pictures with their steps and strokes is saved two seconds after a change into the app's folder. After a crash it is opened again. After a normal end it is gone; when something was changed and not exported, the app asks first, and can keep everything for the next time. A pasted picture counts as not exported even without steps, because there may be no other. Pictures that are not there at the next start (moved, changed, on a disk that is not connected or does not answer within 5 seconds) are named, kept with their steps, and looked for again at every start until the user has them forgotten. Pasted pictures and those that come from Photos or Mail have no file of their own; they are kept in the app's folder until then.
 
 Pictures for backgrounds and watermarks that no recipe and no open picture uses are thrown away at the next start.
 

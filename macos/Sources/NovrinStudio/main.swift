@@ -125,6 +125,7 @@ import UniformTypeIdentifiers
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard main != nil, isReady, !mayEnd else { return .terminateNow }
         guard !isAsking else { return .terminateCancel }
+        if model.endsAtOnce() { return .terminateNow }
         isAsking = true
         // Not terminateLater: that would stop the question from being drawn on some systems
         Task {

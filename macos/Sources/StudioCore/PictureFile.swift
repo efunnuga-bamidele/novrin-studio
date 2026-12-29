@@ -33,7 +33,7 @@ public enum Colours: String, Codable, Sendable {
         let isHDR = CGColorSpaceUsesITUR_2100TF(s)
         let name = (s.name as String? ?? "") + " " + Self.title(s)
         func has(_ t: String...) -> Bool { t.contains { name.localizedCaseInsensitiveContains($0) } }
-        self = isHDR ? .p3 : has("AdobeRGB", "Adobe RGB") ? .adobe : has("ROMM", "ProPhoto") ? .proPhoto : has("ITUR_2020", "2020") ? .rec2020 : has("sRGB") ? .sRGB : s.isWideGamutRGB || has("P3") ? .p3 : .sRGB
+        self = isHDR ? .p3 : has("AdobeRGB", "Adobe RGB") ? .adobe : has("ROMM", "ProPhoto") ? .proPhoto : has("ITUR_2020", "BT.2020", "BT2020", "Rec2020", "Rec. 2020", "ITU-R 2020") ? .rec2020 : has("sRGB") ? .sRGB : s.isWideGamutRGB || has("P3") ? .p3 : .sRGB
     }
     /// The name inside an ICC profile.
     private static func title(_ s: CGColorSpace) -> String {

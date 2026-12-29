@@ -22,9 +22,10 @@ public final class Work: Sendable {
 
 /// Does something with files on a thread of its own: a few files on a server that does not answer would otherwise hold up everything else.
 /// `body` gets a question to ask before a step that cannot be taken back: whether it was called off meanwhile.
-public func apart<T: Sendable>(_ body: @escaping @Sendable (_ isOff: @Sendable () -> Bool) throws -> T) async throws -> T {
+/// `grace`: when it is called off, this many seconds are given to come to a proper end, whose answer then counts.
+public func apart<T: Sendable>(grace: Double? = nil, _ body: @escaping @Sendable (_ isOff: @Sendable () -> Bool) throws -> T) async throws -> T {
     let once = Once<T>()
-    return try await once.wait {
+    return try await once.wait(grace) {
         let t = Thread { once.finish(autoreleasepool { Result { try body { once.isCalledOff } } }) }
         t.stackSize = 4 << 20
         t.qualityOfService = .userInitiated
@@ -39,12 +40,12 @@ private final class Once<T: Sendable>: @unchecked Sendable {
     private var off = false
     var isCalledOff: Bool { lock.withLock { off } }
 
-    func wait(_ start: () -> Void) async throws -> T {
+    func wait(_ grace: Double? = nil, _ start: () -> Void) async throws -> T {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { c in
                 if begin(c) { start() } else { c.resume(throwing: CancellationError()) }
             }
-        } onCancel: { callOff() }
+        } onCancel: { callOff(grace) }
     }
     func finish(_ r: sending Result<T, any Error>) { take()?.resume(with: r) }
     private func begin(_ c: CheckedContinuation<T, any Error>) -> Bool {
@@ -54,33 +55,38 @@ private final class Once<T: Sendable>: @unchecked Sendable {
         continuation = c
         return true
     }
-    private func callOff() {
+    private func callOff(_ grace: Double?) {
         lock.withLock { off = true }
+        if let grace {
+            DispatchQueue.global().asyncAfter(deadline: .now() + grace) { self.take()?.resume(throwing: Trouble.refused("The disk does not answer. Look in the folder whether the picture is there.")) }
+            return
+        }
         take()?.resume(throwing: CancellationError())
     }
     private func take() -> CheckedContinuation<T, any Error>? { lock.withLock { defer { continuation = nil }; return continuation } }
 }
 
 /// Lets only so much through at a time. Whoever wants more than there is waits; first come, first served.
-actor Gate {
+public actor Gate {
     private let size: Int
     private var free: Int
     private var line: [(id: UUID, need: Int, go: CheckedContinuation<Void, any Error>)] = []
-    init(_ size: Int) { self.size = size; free = size }
+    public init(_ size: Int) { self.size = size; free = size }
 
     /// Gives back how much was taken: something larger than everything goes alone.
-    func enter(_ want: Int) async throws -> Int {
+    /// `first`: goes to the head of the line.
+    public func enter(_ want: Int, first: Bool = false) async throws -> Int {
         let need = min(size, max(1, want))
-        if line.isEmpty, free >= need { free -= need; return need }
+        if line.isEmpty || first, free >= need { free -= need; return need }
         let id = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, any Error>) in
-                if Task.isCancelled { c.resume(throwing: CancellationError()) } else { line.append((id: id, need: need, go: c)) }
+                if Task.isCancelled { c.resume(throwing: CancellationError()) } else { line.insert((id: id, need: need, go: c), at: first ? 0 : line.count) }
             }
         } onCancel: { Task { await self.giveUp(id) } }
         return need
     }
-    func leave(_ need: Int) { free += need; pass() }
+    public func leave(_ need: Int) { free += need; pass() }
     private func giveUp(_ id: UUID) {
         guard let n = line.firstIndex(where: { $0.id == id }) else { return }
         line.remove(at: n).go.resume(throwing: CancellationError())

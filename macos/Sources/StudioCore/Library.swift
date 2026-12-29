@@ -45,15 +45,48 @@ public struct Library: Sendable {
         }
     }
     public func save(open all: [Picture]) throws { try write(DeskFile(pictures: all), to: deskFile) }
-    /// After a normal end nothing is left of the open pictures.
-    public func forgetOpen() { unlink(deskFile.path); tidy(keeping: []) }
+    /// After a normal end nothing is left of the open pictures, except of those that could not be found this time.
+    public func forgetOpen(but absent: [Picture] = []) throws {
+        if absent.isEmpty { unlink(deskFile.path) } else { try save(open: absent) }
+        tidy(keeping: absent)
+    }
+    /// Which of the pictures are there, with the same contents. A disk or server that does not answer in time counts as not there.
+    public func look(_ all: [Picture], within seconds: Double = 5) async -> (here: [Picture], absent: [Picture]) {
+        // Each disk by itself, so that one that hangs does not hide the others
+        let disks = Dictionary(grouping: all) { p in let c = p.file.pathComponents; return c.count > 2 && c[1] == "Volumes" ? c[2] : "" }
+        let found = await withTaskGroup(of: [String: Picture].self) { g in
+            for (_, some) in disks {
+                g.addTask {
+                    let t = Task { try await apart { _ in
+                        var r: [String: Picture] = [:]
+                        for p in some {
+                            guard let now = Disk.stamp(p.file) else { continue }
+                            if now == p.stamp { r[p.id] = p } else if now.isAlike(p.stamp), let again = try? Picture.open(p.file), again.info == p.info { r[p.id] = p.with(again.stamp) }
+                        }
+                        return r
+                    } }
+                    let limit = Task { try await Task.sleep(for: .seconds(seconds)); t.cancel() }
+                    defer { limit.cancel() }
+                    return (try? await t.value) ?? [:]
+                }
+            }
+            var r: [String: Picture] = [:]
+            for await x in g { r.merge(x) { a, _ in a } }
+            return r
+        }
+        return (all.compactMap { found[$0.id] }, all.filter { found[$0.id] == nil })
+    }
+    /// A list that was put aside may still need its pictures.
+    private var hasDamaged: Bool { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).contains { $0.contains(".damaged-") } }
     /// Takes away pasted pictures that nobody needs any more.
     public func tidy(keeping all: [Picture]) {
+        if hasDamaged { return }
         let keep = Set(all.filter(\.isOwn).map { $0.file.resolvingSymlinksInPath().path })
         for f in (try? FileManager.default.contentsOfDirectory(at: pasted, includingPropertiesForKeys: nil)) ?? [] where !keep.contains(f.resolvingSymlinksInPath().path) { try? FileManager.default.removeItem(at: f) }
     }
     /// Takes away pictures for backgrounds and watermarks that nothing uses any more, and what arrived only halfway.
     public func tidy(assets keep: Set<String>) {
+        if hasDamaged { return }
         for f in (try? FileManager.default.contentsOfDirectory(at: assets.folder, includingPropertiesForKeys: nil)) ?? [] where !keep.contains(f.lastPathComponent) { try? FileManager.default.removeItem(at: f) }
         for f in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where f.lastPathComponent.hasPrefix(Self.arriving) { try? FileManager.default.removeItem(at: f) }
     }
@@ -81,8 +114,10 @@ public struct Library: Sendable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let part = folder.appendingPathComponent(Disk.partial + UUID().uuidString)
-        try Disk.write(try e.encode(v), to: part, mode: 0o600)
+        let part = folder.appendingPathComponent(Disk.partial + UUID().uuidString), data = try e.encode(v)
+        // What could not be read again is no copy
+        guard data.count <= Limits.listBytes else { throw Trouble.refused("The list is too long. Take out some pictures, or some brush marks.") }
+        try Disk.write(data, to: part, mode: 0o600)
         guard rename(part.path, url.path) == 0 else { let why = Disk.reason(); unlink(part.path); throw Trouble.refused(why) }
     }
 }

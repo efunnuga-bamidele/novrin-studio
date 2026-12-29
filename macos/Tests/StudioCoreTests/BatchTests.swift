@@ -17,7 +17,7 @@ private final class Results: @unchecked Sendable {
     static func colour(_ n: Int) -> Tint { Tint(UInt32(n * 7919 % 0xFFFFFF)) }
     private func run(_ pictures: [Picture], _ folder: URL, names: [String]? = nil, _ clash: Batch.Clash = .number, known: [String: Stamp]? = nil, format: Format = .png, trash: URL? = nil, originals: [Picture]? = nil) async -> Results {
         let names = names ?? Names.all("{name}", pictures.map { ($0.title, nil) }), r = Results()
-        let b = Batch(folder: folder, output: output(format), clash: clash, known: known ?? Batch.taken(names.map { "\($0).\(format.ending)" }, in: folder), originals: (originals ?? pictures).map { ($0.file, $0.stamp) }, maker: maker, work: Work(), trash: { url in
+        let b = Batch(folder: folder, output: output(format), clash: clash, known: known ?? Batch.taken(names.map { "\($0).\(format.ending)" }, in: folder), originals: Batch.Originals((originals ?? pictures).map { ($0.file, $0.stamp) }), maker: maker, work: Work(), trash: { url in
             guard let trash else { throw Trouble.refused("no trash here") }
             try FileManager.default.moveItem(at: url, to: trash.appendingPathComponent(UUID().uuidString))
         })
@@ -116,17 +116,67 @@ private final class Results: @unchecked Sendable {
         let f = Folder(), to = f.sub("to"), url = f.put(Drawings.file(Drawings.scene(.duck, width: 1600, height: 1200), .jpeg), "big.jpg")
         let one = try Picture.open(url), all = (0..<60).map { _ in Picture(file: one.file, stamp: one.stamp, info: one.info) }, r = Results()
         let names = Names.all("n {number}", all.map { ($0.title, nil) })
-        let b = Batch(folder: to, output: output(.png), clash: .number, known: [:], originals: [], maker: maker, work: Work())
+        let b = Batch(folder: to, output: output(.png), clash: .number, known: [:], originals: Batch.Originals([]), maker: maker, work: Work())
         let t = Task { await b.run(zip(all, names).map { Batch.Item(job: $0.job, name: $1) }) { i, o in r.note(i.job.id, o) } }
         while r.saved < 3 { try await Task.sleep(for: .milliseconds(5)) }
         t.cancel()
         let start = Date()
         await t.value
-        #expect(Date().timeIntervalSince(start) < 0.5 && r.count == 60 && r.saved < 60)
-        try await Task.sleep(for: .milliseconds(600))
+        #expect(Date().timeIntervalSince(start) < 2 && r.count == 60 && r.saved < 60)
+        // At once: whoever is told that it has stopped may end the app
         let left = try FileManager.default.contentsOfDirectory(atPath: to.path)
         #expect(left.count == r.saved && left.allSatisfy { $0.hasSuffix(".png") && !$0.hasPrefix(".") })
         for n in left { #expect(decode(try Data(contentsOf: to.appendingPathComponent(n))).width == 1600) }
+    }
+
+    @Test func aNumberNeverTakesTheNameOfAnotherPicture() async throws {
+        for round in 0..<6 {
+            let f = Folder(), from = f.sub("from"), to = f.sub("to")
+            // The order in which they are ready must not matter
+            let all = try [("Mug", 0xFF0000, round), ("Mug 2", 0x00FF00, 5 - round), ("mug 3", 0x0000FF, 2)].map { n, c, k in
+                let u = from.appendingPathComponent(n + ".png")
+                try Drawings.file(Drawings.plain(20 + k * 150, 20 + k * 150, Tint(UInt32(c))), .png).write(to: u)
+                return try Picture.open(u)
+            }
+            try Data("old".utf8).write(to: to.appendingPathComponent("Mug.png"))
+            let r = await run(all, to)
+            #expect(all.map { r[$0.id] } == ["Mug 4.png", "Mug 2.png", "mug 3.png"].map { .saved(to.appendingPathComponent($0)) })
+            #expect(Pixels(decode(try Data(contentsOf: to.appendingPathComponent("Mug 2.png")))).isNear(5, 5, [0, 255, 0, 255]))
+        }
+    }
+    @Test func aStopWhileReplacingWaitsForTheNewFile() async throws {
+        let f = Folder(), to = f.sub("to"), bin = f.sub("bin"), place = to.appendingPathComponent("a.png"), r = Results()
+        let a = try Picture.open(f.put(Drawings.file(Drawings.plain(20, 20, .white), .png), "a.png"))
+        try Data("old".utf8).write(to: place)
+        let inTrash = DispatchSemaphore(value: 0)
+        let b = Batch(folder: to, output: output(.png), clash: .replace, known: Batch.taken(["a.png"], in: to), originals: Batch.Originals([(a.file, a.stamp)]), maker: maker, work: Work(), trash: { u in
+            try FileManager.default.moveItem(at: u, to: bin.appendingPathComponent("a.png"))
+            inTrash.signal()
+            Thread.sleep(forTimeInterval: 0.4)
+        })
+        let t = Task { await b.run([Batch.Item(job: a.job, name: "a")]) { i, o in r.note(i.job.id, o) } }
+        #expect(await withCheckedContinuation { c in Thread { c.resume(returning: inTrash.wait(timeout: .now() + 5) == .success) }.start() })
+        t.cancel()
+        await t.value
+        #expect(try r[a.id] == .saved(place) && decode(Data(contentsOf: place)).width == 20)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: to.path) == ["a.png"])
+    }
+    @Test func aPictureOpenedMeanwhileIsAnOriginalToo() async throws {
+        let f = Folder(), to = f.sub("to"), bin = f.sub("bin"), d = Drawings.file(Drawings.plain(20, 20, .white), .png)
+        let a = try Picture.open(f.put(d, "a.png")), place = to.appendingPathComponent("a.png")
+        try d.write(to: place)
+        let late = try Picture.open(place), list = Batch.Originals([(a.file, a.stamp)]), r = Results()
+        let b = Batch(folder: to, output: output(.png), clash: .replace, known: Batch.taken(["a.png"], in: to), originals: list, maker: maker, work: Work(), trash: { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent("x")) })
+        list.add([(late.file, late.stamp)])
+        await b.run([Batch.Item(job: a.job, name: "a")]) { i, o in r.note(i.job.id, o) }
+        #expect(r[a.id] == .saved(to.appendingPathComponent("a 2.png")) && Disk.stamp(place) == late.stamp)
+    }
+    @Test func halvesOfACrashAreSweptAndNothingElse() async throws {
+        let f = Folder(), to = f.sub("to"), a = try Picture.open(f.put(Drawings.file(Drawings.plain(20, 20, .black), .png), "a.png"))
+        let others = [".novrin-partial-" + UUID().uuidString, Disk.partial + "mine", ".hidden"]
+        for n in others + [Disk.partial + UUID().uuidString] { try Data().write(to: to.appendingPathComponent(n)) }
+        _ = await run([a], to)
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: to.path)) == Set(others + ["a.png"]))
     }
 
     @Test func aFolderThatCannotBeWrittenIsNamed() async throws {
@@ -168,7 +218,7 @@ private final class Results: @unchecked Sendable {
     }
     private func run(_ all: [Picture], _ f: Format, _ to: URL) async -> (Results, Int, Double) {
         let names = Names.all("{number}", all.map { ($0.title, nil) }), r = Results(), start = Date()
-        let b = Batch(folder: to, output: output(f, 0.8), clash: .number, known: [:], originals: [], maker: maker, work: Work())
+        let b = Batch(folder: to, output: output(f, 0.8), clash: .number, known: [:], originals: Batch.Originals([]), maker: maker, work: Work())
         let watch = Task { var m = 0; while !Task.isCancelled { m = max(m, Self.memory()); try? await Task.sleep(for: .milliseconds(20)) }; return m }
         await b.run(zip(all, names).map { Batch.Item(job: $0.job, name: $1) }) { i, o in r.note(i.job.id, o); if case .failed(let why) = o { print("failed", why) } }
         watch.cancel()

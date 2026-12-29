@@ -18,7 +18,8 @@ import UniformTypeIdentifiers
     var done = 0
     @ObservationIgnored var task: Task<Void, Never>?
     init(_ title: String, _ total: Int) { self.title = title; self.total = total }
-    func stop() { task?.cancel() }
+    @ObservationIgnored var onStop: (() -> Void)?
+    func stop() { task?.cancel(); onStop?() }
 }
 
 struct Notice: Identifiable {
@@ -33,6 +34,8 @@ struct Report: Equatable {
     struct Line: Identifiable, Equatable { let id, name, why: String }
     let folder: URL
     let saved: [URL]
+    /// Saved under another name than the list said.
+    let renamed: Int
     let skipped, stopped: Int
     let failed: [Line]
 }
@@ -80,6 +83,9 @@ struct Report: Equatable {
     @ObservationIgnored let maker: Maker
     @ObservationIgnored let views: Views
     @ObservationIgnored weak var window: NSWindow?
+    /// Pictures from last time that are not there now: moved, changed, or on a disk that is not connected. Kept for the next start.
+    @ObservationIgnored private(set) var absent: [Picture] = []
+    @ObservationIgnored private var originals: Batch.Originals?
     /// Each picture as it was when it was last exported.
     @ObservationIgnored private var exported: [String: Job] = [:]
     @ObservationIgnored private var savesRecipes = true
@@ -106,11 +112,15 @@ struct Report: Equatable {
     // MARK: Changing
 
     func edit(_ body: (inout Editor) -> Void) {
-        let before = editor.revision, recipes = editor.desk.recipes
+        let before = editor.revision, recipes = editor.desk.recipes, there = originals == nil ? [] : pictures
         // On a copy, so that `body` may look at the model meanwhile
         var e = editor
         body(&e)
         editor = e
+        if let originals {
+            let known = Set(there.map(\.id))
+            originals.add(pictures.filter { !known.contains($0.id) }.map { ($0.file, $0.stamp) })
+        }
         guard editor.revision != before else { return }
         if editor.desk.recipes != recipes { saveRecipes() }
         saveSoon()
@@ -228,7 +238,7 @@ struct Report: Equatable {
                 }
                 // In the order they were given, whichever was ready first
                 let new = opened.sorted { $0.0 < $1.0 }.map(\.1)
-                edit { $0.add(new) }
+                insert(new)
                 if !bad.isEmpty { say(bad.count == 1 ? "One file could not be opened" : "\(bad.count) files could not be opened", bad.prefix(4).joined(separator: "\n") + (bad.count > 4 ? "\nand \(bad.count - 4) more" : "")) }
                 if new.contains(where: { $0.info.count > 1 && $0.info.kind != "heic" }) { say("Only the first picture is used", "One of the files has several pictures in it.") }
                 if all.count > taken.count { say("Not everything was opened", "At most \(Limits.pictures) pictures can be open at a time.") }
@@ -239,34 +249,38 @@ struct Report: Equatable {
         }
         return t
     }
+    private func insert(_ new: [Picture]) {
+        // Others may have come in meanwhile
+        let room = max(0, Limits.pictures - pictures.count - absent.count)
+        edit { $0.add(Array(new.prefix(room))) }
+        if new.count > room { say("Not everything was opened", "At most \(Limits.pictures) pictures can be open at a time.") }
+    }
     /// Photos and Mail only promise their files. They get a place in the app's folder.
     func take(_ promised: [NSFilePromiseReceiver]) {
         let folder = around.library.folder.appendingPathComponent(Library.arriving + UUID().uuidString), queue = OperationQueue(), library = around.library
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else { return }
-        let r = Running("Receiving pictures", promised.reduce(0) { $0 + max(1, $1.fileTypes.count) })
+        let r = Running("Receiving pictures", promised.count)
         running.append(r)
         for p in promised {
             p.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue) { url, error in
                 let title = url.deletingPathExtension().lastPathComponent
                 let got = Result { () throws -> Picture in
                     if let error { throw error }
+                    defer { try? FileManager.default.removeItem(at: url) }
                     return try library.keep(Picture.open(url).job.read(), title: title)
                 }
                 Task { @MainActor in
                     r.done += 1
                     switch got {
-                    case .success(let p): self.edit { $0.add([p]) }
+                    case .success(let p): self.insert([p])
                     case .failure(let e): self.say("“\(title)” did not arrive", Trouble.text(e))
                     }
-                    if r.done >= r.total { self.running.removeAll { $0 === r }; try? FileManager.default.removeItem(at: folder) }
+                    if r.done >= r.total { self.running.removeAll { $0 === r } }
                 }
             }
         }
-        r.task = Task { [weak self] in
-            // Stop only takes the line away; what still arrives is added
-            while !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
-            self?.running.removeAll { $0 === r }
-        }
+        // Stop only takes the line away; what still arrives is added. The empty folder goes at the next start
+        r.onStop = { [weak self] in self?.running.removeAll { $0 === r } }
     }
     func paste() {
         let all = Self.sources(on: around.board)
@@ -374,10 +388,11 @@ struct Report: Equatable {
     private func start(_ items: [Batch.Item], _ folder: URL, _ decide: @escaping @MainActor ([String: Stamp]) async -> Batch.Clash?) -> Task<Void, Never> {
         isExporting = true
         report = nil
-        let r = Running("Exporting", items.count), output = output, originals = pictures.map { ($0.file, $0.stamp) }
+        let r = Running("Exporting", items.count), output = output, originals = Batch.Originals((pictures + absent).map { ($0.file, $0.stamp) })
+        self.originals = originals
         running.append(r)
         let t = Task {
-            defer { isExporting = false; running.removeAll { $0 === r } }
+            defer { isExporting = false; self.originals = nil; running.removeAll { $0 === r } }
             let names = items.map { "\($0.name).\(output.format.ending)" }
             guard let known = try? await apart({ _ in Batch.taken(names, in: folder) }), let clash = await decide(known), !Task.isCancelled else { return }
             let b = Batch(folder: folder, output: output, clash: clash, known: known, originals: originals, maker: maker, work: work, trash: around.trash)
@@ -390,28 +405,29 @@ struct Report: Equatable {
                 if case .saved = o { exported[i.job.id] = i.job }
             }
             await all
-            finish(items, became, folder)
+            finish(items, became, folder, output.format.ending)
         }
         r.task = t
         return t
     }
-    private func finish(_ items: [Batch.Item], _ became: [String: Batch.Outcome], _ folder: URL) {
-        var saved: [URL] = [], failed: [Report.Line] = [], skipped = 0, stopped = 0
+    private func finish(_ items: [Batch.Item], _ became: [String: Batch.Outcome], _ folder: URL, _ ending: String) {
+        var saved: [URL] = [], failed: [Report.Line] = [], skipped = 0, stopped = 0, renamed = 0
         for i in items {
             switch became[i.job.id] {
-            case .saved(let u): saved.append(u)
+            case .saved(let u): saved.append(u); if u.lastPathComponent != "\(i.name).\(ending)" { renamed += 1 }
             case .failed(let why): failed.append(.init(id: i.job.id, name: i.job.file.lastPathComponent, why: why))
             case .skipped: skipped += 1
             // Without an answer it was not done
             case .stopped, nil: stopped += 1
             }
         }
-        let r = Report(folder: folder, saved: saved, skipped: skipped, stopped: stopped, failed: failed)
+        let r = Report(folder: folder, saved: saved, renamed: renamed, skipped: skipped, stopped: stopped, failed: failed)
         report = r
         var words: [String] = []
         if !failed.isEmpty { words.append("\(failed.count) could not be made.") }
         if skipped > 0 { words.append("\(skipped) skipped, because the name was taken.") }
         if stopped > 0 { words.append("\(stopped) not done, because you stopped.") }
+        if renamed > 0, saved.count > 1 { words.append("\(renamed) got another number, because the name was taken.") }
         if items.count == 1, let f = failed.first { words = [f.why] } else if words.isEmpty { words = [saved.count == 1 ? "“\(saved[0].lastPathComponent)” in “\(folder.lastPathComponent)”." : "All in “\(folder.lastPathComponent)”."] }
         var actions: [Notice.Action] = []
         if !failed.isEmpty, items.count > 1 { actions.append(.init(title: "Show What Went Wrong") { self.sheet = .report }) }
@@ -428,7 +444,7 @@ struct Report: Equatable {
             let maker = maker, job = p.job, output = output, n: Int
             do {
                 let data = try await views.shelf.data(job, keep: false), mask = try await views.shelf.mask(job, data, .normal)
-                n = try await work.run(.normal) { try maker.make(job, data, output, found: mask).count }
+                n = try await views.gated(max(job.info.dots.count, plan.result.count)) { try await work.run(.normal) { try maker.make(job, data, output, found: mask).count } }
             } catch { continue }
             bytes += n
             dots += plan.result.count
@@ -457,7 +473,7 @@ struct Report: Equatable {
     }
     @discardableResult func saveNow() async -> Bool {
         guard savesOpen else { return false }
-        let all = pictures, n = editor.revision, library = around.library
+        let all = pictures + absent, n = editor.revision, library = around.library
         do {
             try await apart { _ in try library.save(open: all) }
             savedRevision = n
@@ -480,12 +496,11 @@ struct Report: Equatable {
             case .damaged(let u): isWhole = false; say("The file with your recipes is damaged", "It was put aside as “\(u.lastPathComponent)”, and you start with an empty list.")
             }
         } catch { savesRecipes = false; isWhole = false; say("Your recipes cannot be read", Trouble.text(error)) }
-        var back: [Picture] = [], gone: [String] = []
+        var back: [Picture] = []
         do {
             switch try library.open() {
             case .value(let all):
-                let seen = (try? await apart { _ in all.map { Disk.stamp($0.file) } }) ?? []
-                for (p, now) in zip(all, seen) { if now == p.stamp { back.append(p) } else { gone.append("“\(p.title)”") } }
+                (back, absent) = await library.look(all)
             case .none: break
             // Left for the version that made it, with its pasted pictures
             case .newer: savesOpen = false; isWhole = false; say("The pictures from last time belong to a newer version", "They are left as they are. This time, nothing is kept for after a crash.")
@@ -494,15 +509,32 @@ struct Report: Equatable {
         } catch { savesOpen = false; isWhole = false; say("The pictures from last time cannot be read", Trouble.text(error)) }
         editor.begin(pictures: back, recipes: recipes)
         if isWhole {
-            library.tidy(keeping: back)
-            library.tidy(assets: Set(recipes.flatMap(\.steps.assets) + back.flatMap(\.steps.assets)))
+            library.tidy(keeping: back + absent)
+            library.tidy(assets: Set(recipes.flatMap(\.steps.assets) + (back + absent).flatMap(\.steps.assets)))
         }
-        let missing = gone.isEmpty ? "" : "\(gone.prefix(5).joined(separator: ", "))\(gone.count > 5 ? " and \(gone.count - 5) more" : "") \(gone.count == 1 ? "is" : "are") not here: moved or changed since."
-        if !back.isEmpty { say("Your pictures from last time are here again", "With all their steps. " + missing) } else if !gone.isEmpty { say("The pictures from last time cannot be shown", missing) }
+        if !back.isEmpty { say("Your pictures from last time are here again", "With all their steps.") }
+        if !absent.isEmpty {
+            let names = absent.prefix(5).map { "“\($0.title)”" }.joined(separator: ", ") + (absent.count > 5 ? " and \(absent.count - 5) more" : "")
+            say(absent.count == 1 ? "One picture from last time is not there" : "\(absent.count) pictures from last time are not there", "\(names): moved, changed, or on a disk that is not connected. The app keeps the steps and looks again at the next start.", actions: [.init(title: "Forget \(absent.count == 1 ? "It" : "Them")") { self.forgetAbsent() }])
+        }
+    }
+    private func forgetAbsent() {
+        absent = []
+        notices.removeAll { $0.title.hasSuffix("not there") }
+        // Off the disk with the next copy
+        Task { await saveNow() }
     }
 
-    /// Pictures with steps that were not exported like this.
-    var unfinished: Int { pictures.filter { !$0.isPlain && exported[$0.id] != $0.job }.count }
+    /// Pictures with steps that were not exported like this, and pasted ones, of which there may be no other.
+    var unfinished: Int { pictures.filter { (!$0.isPlain || $0.isOwn) && exported[$0.id] != $0.job }.count }
+    /// Nothing to ask and nothing to wait for: also a Mac that is being shut down need not wait.
+    func endsAtOnce() -> Bool {
+        guard unfinished == 0, !isExporting, running.isEmpty else { return false }
+        isEnding = true
+        saving?.cancel()
+        if savesOpen { try? around.library.forgetOpen(but: absent) }
+        return true
+    }
     /// True when the app may end now.
     func readyToQuit() async -> Bool {
         let n = unfinished
@@ -511,7 +543,7 @@ struct Report: Equatable {
             let answer: NSApplication.ModalResponse
             if let answerQuit { answer = answerQuit() } else {
                 let a = NSAlert()
-                a.messageText = isExporting ? "Pictures are still being exported" : n == 1 ? "One picture has changes that were not exported" : "\(n) pictures have changes that were not exported"
+                a.messageText = isExporting ? "Pictures are still being exported" : n == 1 ? "One picture was not exported" : "\(n) pictures were not exported"
                 a.informativeText = "“Keep for Next Time” opens your pictures with all their steps again when you start the app. The originals are never changed."
                 for t in ["Keep for Next Time", "Cancel", "Give Up Changes"] { a.addButton(withTitle: t) }
                 a.buttons[2].hasDestructiveAction = true
@@ -526,6 +558,10 @@ struct Report: Equatable {
             default: return false
             }
         }
+        if keeps, !savesOpen {
+            say("The pictures cannot be kept this time", "The list from last time belongs to a newer version of the app and is left as it is. Export your pictures, or quit without them.")
+            return false
+        }
         isEnding = true
         for r in running { r.stop(); await r.task?.value }
         saving?.cancel()
@@ -537,7 +573,7 @@ struct Report: Equatable {
             isEnding = false
             return false
         }
-        if savesOpen { around.library.forgetOpen() }
+        if savesOpen { try? around.library.forgetOpen(but: absent) }
         return true
     }
 }

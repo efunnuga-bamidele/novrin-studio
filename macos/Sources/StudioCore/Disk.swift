@@ -3,18 +3,21 @@ import Foundation
 
 /// Knows a file again: another one under the same name, or the same one with other contents, is not it.
 public struct Stamp: Codable, Equatable, Hashable, Sendable {
-    let device, number, size, seconds, nanoseconds: Int
+    // Without the disk's number: macOS gives a new one each time a disk is connected
+    let number, size, seconds, nanoseconds: Int
     init(_ s: stat) {
-        device = Int(s.st_dev); number = Int(s.st_ino); size = Int(s.st_size)
+        number = Int(s.st_ino); size = Int(s.st_size)
         seconds = s.st_mtimespec.tv_sec; nanoseconds = s.st_mtimespec.tv_nsec
     }
-    /// The same file on the disk, whatever is in it now.
-    func isSameFile(_ o: Stamp) -> Bool { device == o.device && number == o.number }
+    /// The same file, whatever is in it now. On two disks this can be true by chance; then a file is kept that could have been replaced.
+    func isSameFile(_ o: Stamp) -> Bool { number == o.number }
+    /// The same contents as far as can be told: some servers give a file a new number now and then.
+    func isAlike(_ o: Stamp) -> Bool { size == o.size && seconds == o.seconds && nanoseconds == o.nanoseconds }
 }
 
 /// The few things done to files, each in a way that a crash or another program cannot spoil.
 public enum Disk {
-    public static let partial = ".novrin-partial-"
+    public static let partial = ".novrin-studio-partial-"
 
     /// Of the file itself, also behind a link.
     public static func stamp(_ url: URL) -> Stamp? {
@@ -87,6 +90,10 @@ public enum Disk {
         }
     }
 
+    /// Half files that a crash left in the folder. Only the app's own: the beginning and the length of the name are its.
+    static func sweep(_ folder: URL) {
+        for n in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where n.hasPrefix(partial) && UUID(uuidString: String(n.dropFirst(partial.count))) != nil { unlink(folder.appendingPathComponent(n).path) }
+    }
     static func sync(_ folder: URL) {
         let f = Darwin.open(folder.path, O_RDONLY)
         if f >= 0 { fsync(f); close(f) }

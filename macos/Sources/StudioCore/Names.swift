@@ -8,7 +8,7 @@ public enum Names {
     /// `size` is the result's, nil when it cannot be made.
     public static func all(_ pattern: String, _ items: [(name: String, size: Dots?)], date: Date = Date()) -> [String] {
         let digits = max(2, String(items.count).count), day = date.formatted(.iso8601.year().month().day())
-        var used = Set<String>()
+        var used = Set<String>(), next: [String: Int] = [:]
         return items.enumerated().map { n, item in
             let values = ["{name}": item.name, "{number}": String(repeating: "0", count: max(0, digits - String(n + 1).count)) + String(n + 1), "{date}": day, "{width}": item.size.map { String($0.width) } ?? "0", "{height}": item.size.map { String($0.height) } ?? "0"]
             // Put in in one go: a picture may be called "{number}"
@@ -17,8 +17,10 @@ public enum Names {
                 if c == "{", let p = parts.first(where: { rest.hasPrefix($0) }) { raw += values[p]!; rest = rest.dropFirst(p.count) } else { raw.append(c); rest = rest.dropFirst() }
             }
             let base = clean(raw)
-            var name = base, k = 2
+            let same = key(base)
+            var name = base, k = next[same] ?? 2
             while !used.insert(key(name)).inserted { name = numbered(base, k); k += 1 }
+            next[same] = k
             return name
         }
     }

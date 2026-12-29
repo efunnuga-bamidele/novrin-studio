@@ -30,6 +30,8 @@ import StudioCore
 
     func show(_ image: CGImage?, id: String, dots: CGSize, isActual: Bool) {
         if id != self.id || isActual != self.isActual { magnification = 1 }
+        // A line that is just being painted belongs to the picture before
+        if id != self.id { sheet.leave() }
         self.id = id
         self.dots = dots
         self.isActual = isActual

@@ -307,8 +307,28 @@ import UniformTypeIdentifiers
         next.answerQuit = { .alertThirdButtonReturn }
         let isGivenUp = await next.readyToQuit(), empty = await restart()
         say("given up means nothing is left", isGivenUp && empty.pictures.isEmpty && empty.notices.isEmpty)
+        // A disk that is not connected at one start
+        empty.add(files: [photos.appendingPathComponent("Mug 1.jpg")])
+        await expect("a picture is opened again") { empty.pictures.count == 1 }
+        empty.mirror()
+        empty.answerQuit = { .alertFirstButtonReturn }
+        _ = await empty.readyToQuit()
+        let here = photos.appendingPathComponent("Mug 1.jpg"), away = root.appendingPathComponent("Away.jpg")
+        try! FileManager.default.moveItem(at: here, to: away)
+        let without = await restart()
+        say("a picture that is not there is named", without.pictures.isEmpty && without.notices.contains { $0.text.contains("Mug 1") })
+        say("and the app ends without a question", without.endsAtOnce())
+        try! FileManager.default.moveItem(at: away, to: here)
+        let with = await restart()
+        say("with the disk it is there again, with its steps", with.pictures.count == 1 && with.pictures.first?.place.isMirrored == true)
+        with.answerQuit = { .alertThirdButtonReturn }
+        _ = await with.readyToQuit()
+        // A pasted picture may be the only one
+        let pasted = await restart()
+        pasted.edit { $0.add([try! pasted.around.library.keep(before[2], title: "Pasted")]) }
+        say("a pasted picture is not given up without a question", pasted.unfinished == 1 && !pasted.endsAtOnce())
         say("the photos were only read", zip(made, before).allSatisfy { (try? Data(contentsOf: $0)) == $1 } && files(photos).count == 4)
-        say("no half files are left", !((try? FileManager.default.subpathsOfDirectory(atPath: root.path)) ?? ["novrin-partial"]).contains { $0.contains("novrin-partial") })
+        say("no half files are left", !((try? FileManager.default.subpathsOfDirectory(atPath: root.path)) ?? [Disk.partial]).contains { $0.contains(Disk.partial) })
     }
 
     // MARK: Many

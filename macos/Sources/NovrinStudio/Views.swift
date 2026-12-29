@@ -75,6 +75,8 @@ actor Shelf {
 @MainActor final class Views {
     let maker: Maker, work: Work, shelf: Shelf
     private(set) lazy var stage = Box(self, .seen)
+    /// So that a few very large pictures are not unpacked at the same time.
+    private let gate = Gate(Limits.dots)
     private var small: [String: Box] = [:], order: [String] = []
     init(_ maker: Maker, _ work: Work) { self.maker = maker; self.work = work; shelf = Shelf(maker, work) }
 
@@ -86,7 +88,16 @@ actor Shelf {
         if order.count > 400 { small.removeValue(forKey: order.removeFirst())?.forget() }
         return b
     }
-    fileprivate func draw(_ w: Box.Wish, _ rank: Work.Rank) async throws -> CGImage {
+    func gated<T: Sendable>(_ dots: Int, first: Bool = false, _ body: () async throws -> T) async throws -> T {
+        let held = try await gate.enter(dots, first: first)
+        do {
+            let r = try await body()
+            await gate.leave(held)
+            return r
+        } catch { await gate.leave(held); throw error }
+    }
+    fileprivate func draw(_ w: Box.Wish, _ rank: Work.Rank) async throws -> CGImage { try await gated(w.job.info.dots.count, first: rank == .seen) { try await drawNow(w, rank) } }
+    private func drawNow(_ w: Box.Wish, _ rank: Work.Rank) async throws -> CGImage {
         let data = try await shelf.data(w.job, keep: rank == .seen), maker = maker, job = w.job, side = w.side
         switch w.kind {
         case .original: return try await work.run(rank) { try maker.original(data, job.info, side: side) }

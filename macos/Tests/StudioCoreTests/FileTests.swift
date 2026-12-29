@@ -157,8 +157,57 @@ import UniformTypeIdentifiers
         l.tidy(keeping: [a, b])
         guard case .value(let back) = try l.open() else { Issue.record("not read"); return }
         #expect(back == [a, b] && FileManager.default.fileExists(atPath: b.file.path))
-        l.forgetOpen()
+        try l.forgetOpen()
         guard case .none = try l.open() else { Issue.record("still there"); return }
         #expect(!FileManager.default.fileExists(atPath: b.file.path) && FileManager.default.fileExists(atPath: url.path))
+    }
+    @Test func picturesOnADiskThatIsNotThereAreKept() async throws {
+        let f = Folder(), l = Library(folder: f.sub("app")), url = f.put(Drawings.file(Drawings.plain(20, 20, .black), .png), "a.png"), away = f.url.appendingPathComponent("away.png")
+        var a = try Picture.open(url)
+        a.steps.tone.light = 0.5
+        let b = try l.keep(Drawings.file(Drawings.plain(30, 30, .white), .png), title: "Pasted 1")
+        try FileManager.default.moveItem(at: url, to: away)
+        var found = await l.look([a, b])
+        #expect(found.here == [b] && found.absent == [a])
+        // The app ends without a question; next time the disk is there again
+        try l.forgetOpen(but: found.absent)
+        guard case .value(let kept) = try l.open() else { Issue.record("forgotten"); return }
+        try FileManager.default.moveItem(at: away, to: url)
+        found = await l.look(kept)
+        #expect(found.here == [a] && found.absent.isEmpty)
+        // A server gave the same file another number
+        let copy = f.url.appendingPathComponent("copy.png")
+        try FileManager.default.copyItem(at: url, to: copy)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: copy, to: url)
+        found = await l.look([a])
+        #expect(found.here.first?.steps == a.steps && found.here.first?.id == a.id && found.here.first?.stamp == Disk.stamp(url) && a.stamp != Disk.stamp(url))
+        // And another picture under the name is another picture
+        try Drawings.file(Drawings.plain(21, 20, .black), .png).write(to: url)
+        #expect(await l.look([a]).absent == [a])
+    }
+    /// macOS numbers a disk anew each time it is connected.
+    @Test func aStampDoesNotKnowTheDisk() throws {
+        var s = stat()
+        #expect(stat("/", &s) == 0)
+        let one = Stamp(s)
+        s.st_dev += 2
+        #expect(Stamp(s) == one)
+    }
+    @Test func nothingOfADamagedListIsThrownAway() throws {
+        let f = Folder(), l = Library(folder: f.sub("app"))
+        let b = try l.keep(Drawings.file(Drawings.plain(30, 30, .white), .png), title: "Pasted 1"), name = try l.assets.add(b.file), asset = l.assets.folder.appendingPathComponent(name)
+        try l.save(open: [b])
+        try Data("{".utf8).write(to: l.folder.appendingPathComponent("open.json"))
+        guard case .damaged = try l.open() else { Issue.record("not seen"); return }
+        // The next start finds a clean folder
+        guard case .none = try l.open() else { Issue.record("still there"); return }
+        l.tidy(keeping: [])
+        l.tidy(assets: [])
+        #expect(FileManager.default.fileExists(atPath: b.file.path) && FileManager.default.fileExists(atPath: asset.path))
+    }
+    @Test func manyEqualNamesAreQuick() {
+        let start = Date(), all = Names.all("Shop", (0..<2000).map { _ in ("a", nil) })
+        #expect(Set(all).count == 2000 && all[1999] == "Shop 2000" && Date().timeIntervalSince(start) < 0.3)
     }
 }

@@ -22,6 +22,11 @@ public struct Picture: Codable, Equatable, Identifiable, Sendable {
         let (data, stamp) = try PictureFile.read(file)
         return Picture(file: file, stamp: stamp, info: try PictureFile.inspect(data), isOwn: isOwn, title: title ?? url.deletingPathExtension().lastPathComponent)
     }
+    func with(_ s: Stamp) -> Picture {
+        var p = Picture(id: id, file: file, stamp: s, info: info, isOwn: isOwn, title: title)
+        p.steps = steps; p.place = place; p.strokes = strokes
+        return p
+    }
     public var job: Job { Job(id: id, file: file, stamp: stamp, info: info, steps: steps, place: place, strokes: strokes) }
     public var isPlain: Bool { steps == Steps() && place == Place() && strokes.isEmpty }
     /// The part of the picture that the brush and the outline depend on.
