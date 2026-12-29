@@ -56,14 +56,17 @@ import StudioCore
         var image: CGImage? { didSet { needsDisplay = true } }
         var brush: (keeps: Bool, radius: Double, done: ([Float]) -> Void)? { didSet { if (oldValue == nil) != (brush == nil) { updateTrackingAreas(); needsDisplay = true } } }
         private var line: [CGPoint] = [], mouse: CGPoint?
-        private static let squares: NSColor = {
-            let i = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { r in
-                NSColor(white: 0.93, alpha: 1).setFill(); r.fill()
-                NSColor(white: 0.78, alpha: 1).setFill(); NSRect(x: 0, y: 0, width: 8, height: 8).fill(); NSRect(x: 8, y: 8, width: 8, height: 8).fill()
-                return true
+        /// Plain squares: a pattern colour is painted dot by dot and takes half a second for a large window.
+        private func squares(_ r: NSRect) {
+            NSColor(white: 0.93, alpha: 1).setFill()
+            r.fill()
+            NSColor(white: 0.78, alpha: 1).setFill()
+            var all: [NSRect] = []
+            for y in Int(r.minY / 8)...max(Int(r.minY / 8), Int(r.maxY / 8)) {
+                for x in Int(r.minX / 8)...max(Int(r.minX / 8), Int(r.maxX / 8)) where (x + y) % 2 == 0 { all.append(NSRect(x: x * 8, y: y * 8, width: 8, height: 8).intersection(r)) }
             }
-            return NSColor(patternImage: i)
-        }()
+            all.fill()
+        }
         override var isFlipped: Bool { true }
         override var acceptsFirstResponder: Bool { true }
         override func acceptsFirstMouse(for e: NSEvent?) -> Bool { false }
@@ -71,8 +74,7 @@ import StudioCore
         private var width: Double { (brush?.radius ?? 0) * 2 * max(bounds.width, bounds.height) }
         override func draw(_ dirty: NSRect) {
             guard let image, let c = NSGraphicsContext.current?.cgContext else { return }
-            Self.squares.setFill()
-            bounds.intersection(dirty).fill()
+            squares(bounds.intersection(dirty))
             c.saveGState()
             c.interpolationQuality = .high
             c.translateBy(x: 0, y: bounds.height)
