@@ -173,10 +173,15 @@ private final class Results: @unchecked Sendable {
     }
     @Test func halvesOfACrashAreSweptAndNothingElse() async throws {
         let f = Folder(), to = f.sub("to"), a = try Picture.open(f.put(Drawings.file(Drawings.plain(20, 20, .black), .png), "a.png"))
-        let others = [".novrin-partial-" + UUID().uuidString, Disk.partial + "mine", ".hidden"]
-        for n in others + [Disk.partial + UUID().uuidString] { try Data().write(to: to.appendingPathComponent(n)) }
+        let others = [".novrin-partial-" + UUID().uuidString, Disk.partial + "mine", ".hidden"], fresh = Disk.partial + UUID().uuidString
+        for n in others + [Disk.partial + UUID().uuidString] {
+            try Data().write(to: to.appendingPathComponent(n))
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -100_000)], ofItemAtPath: to.appendingPathComponent(n).path)
+        }
+        // Another Mac may be writing this one
+        try Data().write(to: to.appendingPathComponent(fresh))
         _ = await run([a], to)
-        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: to.path)) == Set(others + ["a.png"]))
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: to.path)) == Set(others + [fresh, "a.png"]))
     }
 
     @Test func aFolderThatCannotBeWrittenIsNamed() async throws {
@@ -198,6 +203,17 @@ private final class Results: @unchecked Sendable {
         #expect(try await waiting.value == 10)
         await g.leave(10)
         #expect(try await g.enter(10) == 10)
+    }
+    @Test func aDiskThatHangsHoldsUpOnlyItsOwnPictures() async throws {
+        let p = Passage(100), bad = URL(fileURLWithPath: "/Volumes/Bad/a.png"), good = URL(fileURLWithPath: "/Users/x/a.png")
+        let hanging = (0..<5).map { _ in Task { try await p.through(bad, 60, first: false, read: { try await apart { _ in Thread.sleep(forTimeInterval: 3) } }) { 0 } } }
+        try await Task.sleep(for: .milliseconds(50))
+        let start = Date()
+        #expect(try await p.through(good, 100, first: false, read: { 3 }) { $0 + 4 } == 7)
+        #expect(Date().timeIntervalSince(start) < 1)
+        hanging.forEach { $0.cancel() }
+        for h in hanging { _ = await h.result }
+        #expect(try await p.through(bad, 100, first: false, read: { 1 }) { $0 } == 1)
     }
     @Test func aThreadThatHangsDoesNotHoldUpTheOthers() async throws {
         let hanging = (0..<20).map { _ in Task { try await apart { _ in Thread.sleep(forTimeInterval: 10) } } }

@@ -139,7 +139,7 @@ struct ReportView: View {
         let r = model.report
         VStack(alignment: .leading, spacing: 14) {
             Text("What went wrong").font(.system(size: 22, weight: .light)).accessibilityAddTraits(.isHeader)
-            Text("\(r?.saved.count ?? 0) exported, \(r?.failed.count ?? 0) not. Nothing was written for these:").foregroundStyle(Tone.secondary)
+            Text("\(r?.saved.count ?? 0) exported, \(r?.failed.count ?? 0) not. These have no result:").foregroundStyle(Tone.secondary)
             List(r?.failed ?? []) { f in
                 VStack(alignment: .leading, spacing: 2) { Text(f.name).fontWeight(.medium); Text(f.why).font(.system(size: 12)).foregroundStyle(Tone.secondary) }
                     .textSelection(.enabled).listRowBackground(Color.clear).listRowSeparator(.hidden).padding(.vertical, 3)

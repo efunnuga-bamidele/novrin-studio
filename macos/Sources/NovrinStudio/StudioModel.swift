@@ -90,6 +90,7 @@ struct Report: Equatable {
     @ObservationIgnored private var exported: [String: Job] = [:]
     @ObservationIgnored private var savesRecipes = true
     @ObservationIgnored private var savesOpen = true
+    @ObservationIgnored private var writes = 0
     @ObservationIgnored private var isEnding = false
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private(set) var savedRevision = 0
@@ -167,6 +168,7 @@ struct Report: Equatable {
     /// A line of the brush on the shown picture.
     func paint(_ points: [Float]) {
         guard let id = editor.current, points.count >= 2 else { return }
+        if (picture?.strokes.count ?? 0) >= Limits.strokes { say("This picture has \(Limits.strokes) brush marks", "More are not possible. Undo some, or take larger strokes."); return }
         let s = Stroke(keeps: brushKeeps, radius: brushRadius, points: points)
         edit { e in
             e.change(brushKeeps ? "Brush: Keep" : "Brush: Take Away") { d in
@@ -444,7 +446,7 @@ struct Report: Equatable {
             let maker = maker, job = p.job, output = output, n: Int
             do {
                 let data = try await views.shelf.data(job, keep: false), mask = try await views.shelf.mask(job, data, .normal)
-                n = try await views.gated(max(job.info.dots.count, plan.result.count)) { try await work.run(.normal) { try maker.make(job, data, output, found: mask).count } }
+                n = try await views.passage.all.hold(max(job.info.dots.count, plan.result.count)) { try await work.run(.normal) { try maker.make(job, data, output, found: mask).count } }
             } catch { continue }
             bytes += n
             dots += plan.result.count
@@ -474,8 +476,11 @@ struct Report: Equatable {
     @discardableResult func saveNow() async -> Bool {
         guard savesOpen else { return false }
         let all = pictures + absent, n = editor.revision, library = around.library
+        writes += 1
+        defer { writes -= 1 }
         do {
-            try await apart { _ in try library.save(open: all) }
+            // Waited for, also when it is called off: an old copy must not come after the last one
+            try await apart(grace: 10) { _ in try library.save(open: all) }
             savedRevision = n
             return true
         } catch {
@@ -515,8 +520,18 @@ struct Report: Equatable {
         if !back.isEmpty { say("Your pictures from last time are here again", "With all their steps.") }
         if !absent.isEmpty {
             let names = absent.prefix(5).map { "“\($0.title)”" }.joined(separator: ", ") + (absent.count > 5 ? " and \(absent.count - 5) more" : "")
-            say(absent.count == 1 ? "One picture from last time is not there" : "\(absent.count) pictures from last time are not there", "\(names): moved, changed, or on a disk that is not connected. The app keeps the steps and looks again at the next start.", actions: [.init(title: "Forget \(absent.count == 1 ? "It" : "Them")") { self.forgetAbsent() }])
+            say(absent.count == 1 ? "One picture from last time is not there" : "\(absent.count) pictures from last time are not there", "\(names): moved, changed, or on a disk that is not connected. The app keeps the steps and looks again at the next start.", actions: [.init(title: "Forget \(absent.count == 1 ? "It" : "Them")") { self.askToForget() }])
         }
+    }
+    private func askToForget() {
+        guard let window else { return }
+        let a = NSAlert()
+        a.messageText = absent.count == 1 ? "Forget the steps of this picture?" : "Forget the steps of these \(absent.count) pictures?"
+        a.informativeText = "This cannot be undone. The picture files are not touched."
+        a.addButton(withTitle: "Forget")
+        a.addButton(withTitle: "Cancel")
+        a.buttons[0].hasDestructiveAction = true
+        Task { if await a.beginSheetModal(for: window) == .alertFirstButtonReturn { forgetAbsent() } }
     }
     private func forgetAbsent() {
         absent = []
@@ -529,11 +544,15 @@ struct Report: Equatable {
     var unfinished: Int { pictures.filter { (!$0.isPlain || $0.isOwn) && exported[$0.id] != $0.job }.count }
     /// Nothing to ask and nothing to wait for: also a Mac that is being shut down need not wait.
     func endsAtOnce() -> Bool {
-        guard unfinished == 0, !isExporting, running.isEmpty else { return false }
+        guard unfinished == 0, !isExporting, running.isEmpty, writes == 0 else { return false }
         isEnding = true
         saving?.cancel()
         if savesOpen { try? around.library.forgetOpen(but: absent) }
         return true
+    }
+    static func quitWords(pasted n: Int) -> String {
+        "“Keep for Next Time” opens your pictures with all their steps again when you start the app. "
+            + (n == 0 ? "The originals are never changed." : "“Give Up Changes” also deletes \(n == 1 ? "a picture" : "\(n) pictures") you pasted or got from another app, for good.")
     }
     /// True when the app may end now.
     func readyToQuit() async -> Bool {
@@ -544,7 +563,7 @@ struct Report: Equatable {
             if let answerQuit { answer = answerQuit() } else {
                 let a = NSAlert()
                 a.messageText = isExporting ? "Pictures are still being exported" : n == 1 ? "One picture was not exported" : "\(n) pictures were not exported"
-                a.informativeText = "“Keep for Next Time” opens your pictures with all their steps again when you start the app. The originals are never changed."
+                a.informativeText = Self.quitWords(pasted: pictures.filter { $0.isOwn && exported[$0.id] != $0.job }.count)
                 for t in ["Keep for Next Time", "Cancel", "Give Up Changes"] { a.addButton(withTitle: t) }
                 a.buttons[2].hasDestructiveAction = true
                 guard let window else { return true }

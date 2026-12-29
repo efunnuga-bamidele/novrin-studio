@@ -66,6 +66,20 @@ private final class Once<T: Sendable>: @unchecked Sendable {
     private func take() -> CheckedContinuation<T, any Error>? { lock.withLock { defer { continuation = nil }; return continuation } }
 }
 
+/// Lets pictures be read and worked on without too many large ones at a time. Every disk has a line of its own for reading, so that one that does not answer holds up only its own pictures.
+public actor Passage {
+    /// For work whose file is already read.
+    public let all: Gate
+    private let size: Int
+    private var disks: [String: Gate] = [:]
+    public init(_ size: Int) { self.size = size; all = Gate(size) }
+    public func through<D: Sendable, R: Sendable>(_ file: URL, _ dots: Int, first: Bool, read: @Sendable () async throws -> D, _ body: @Sendable (D) async throws -> R) async throws -> R {
+        let name = Disk.volume(file), disk = disks[name] ?? Gate(size)
+        disks[name] = disk
+        return try await disk.hold(dots, first: first) { let d = try await read(); return try await all.hold(dots, first: first) { try await body(d) } }
+    }
+}
+
 /// Lets only so much through at a time. Whoever wants more than there is waits; first come, first served.
 public actor Gate {
     private let size: Int
@@ -85,6 +99,14 @@ public actor Gate {
             }
         } onCancel: { Task { await self.giveUp(id) } }
         return need
+    }
+    public nonisolated func hold<R: Sendable>(_ want: Int, first: Bool = false, _ body: @Sendable () async throws -> R) async throws -> R {
+        let held = try await enter(want, first: first)
+        do {
+            let r = try await body()
+            await leave(held)
+            return r
+        } catch { await leave(held); throw error }
     }
     public func leave(_ need: Int) { free += need; pass() }
     private func giveUp(_ id: UUID) {

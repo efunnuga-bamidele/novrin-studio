@@ -186,6 +186,18 @@ import UniformTypeIdentifiers
         try Drawings.file(Drawings.plain(21, 20, .black), .png).write(to: url)
         #expect(await l.look([a]).absent == [a])
     }
+    @Test func aDiskThatFallsSilentLosesOnlyWhatItDidNotSay() async throws {
+        let f = Folder(), l = Library(folder: f.sub("app")), one = try Picture.open(f.put(Drawings.file(Drawings.plain(20, 20, .black), .png), "a.png"))
+        let all = (0..<12).map { Picture(file: URL(fileURLWithPath: ($0 < 8 ? "/Volumes/Slow/" : "/Volumes/Good/") + "\($0).png"), stamp: one.stamp, info: one.info) }
+        let start = Date()
+        // Each answer takes long, all together longer than the limit; the seventh never comes
+        let r = await l.look(all, within: 1.5) { u in
+            if u.path.contains("Slow") { Thread.sleep(forTimeInterval: u.lastPathComponent == "6.png" ? 6 : 0.3) }
+            return one.stamp
+        }
+        #expect(r.here.map(\.id) == (all[0..<6] + all[8...]).map(\.id) && r.absent.map(\.id) == all[6..<8].map(\.id))
+        #expect(Date().timeIntervalSince(start) < 5)
+    }
     /// macOS numbers a disk anew each time it is connected.
     @Test func aStampDoesNotKnowTheDisk() throws {
         var s = stat()

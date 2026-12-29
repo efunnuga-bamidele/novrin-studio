@@ -17,7 +17,8 @@ public struct Batch: Sendable {
         private var all: [(path: String, stamp: Stamp)] = []
         public init(_ p: [(URL, Stamp)]) { add(p) }
         public func add(_ p: [(URL, Stamp)]) {
-            let new = p.map { (path: $0.0.resolvingSymlinksInPath().path, stamp: $0.1) }
+            // An open picture has its true path already. Asking the disk could hold up the window
+            let new = p.map { (path: $0.0.path, stamp: $0.1) }
             lock.withLock { all += new }
         }
         func has(_ path: String, _ now: Stamp) -> Bool { lock.withLock { all }.contains { $0.stamp.isSameFile(now) || $0.path.compare(path, options: .caseInsensitive) == .orderedSame } }
@@ -75,17 +76,13 @@ public struct Batch: Sendable {
             let ending = output.format.ending, file = "\(t.name).\(ending)"
             if clash == .skip, known[file] != nil { return .skipped }
             let plan = try t.job.plan()
-            let held = try await gate.enter(max(plan.source.count, plan.result.count))
-            do {
-                let url = try await make(t, ending, names)
-                await gate.leave(held)
-                return .saved(url)
-            } catch { await gate.leave(held); throw error }
+            // Read first: a disk that does not answer must not hold up the others
+            let job = t.job, data = try await apart { _ in try job.read() }
+            return .saved(try await gate.hold(max(plan.source.count, plan.result.count)) { try await make(t, data, ending, names) })
         } catch is CancellationError { return .stopped } catch { return .failed(Trouble.text(error)) }
     }
-    private func make(_ t: Item, _ ending: String, _ names: Set<String>) async throws -> URL {
+    private func make(_ t: Item, _ data: Data, _ ending: String, _ names: Set<String>) async throws -> URL {
         let job = t.job
-        let data = try await apart { _ in try job.read() }
         let made = try await work.run(.later) { try maker.make(job, data, output) }
         // From here on a Stop waits: either the file is complete under its name, or nothing is left of it
         return try await apart(grace: 10) { isOff in try put(made, t.name, ending, names, isOff) }

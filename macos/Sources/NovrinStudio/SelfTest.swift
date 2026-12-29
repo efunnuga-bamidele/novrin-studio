@@ -326,6 +326,7 @@ import UniformTypeIdentifiers
         // A pasted picture may be the only one
         let pasted = await restart()
         pasted.edit { $0.add([try! pasted.around.library.keep(before[2], title: "Pasted")]) }
+        say("and the question says that it would be deleted", StudioModel.quitWords(pasted: 1).contains("deletes a picture") && !StudioModel.quitWords(pasted: 0).contains("delete"))
         say("a pasted picture is not given up without a question", pasted.unfinished == 1 && !pasted.endsAtOnce())
         say("the photos were only read", zip(made, before).allSatisfy { (try? Data(contentsOf: $0)) == $1 } && files(photos).count == 4)
         say("no half files are left", !((try? FileManager.default.subpathsOfDirectory(atPath: root.path)) ?? [Disk.partial]).contains { $0.contains(Disk.partial) })

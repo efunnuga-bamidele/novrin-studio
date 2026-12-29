@@ -90,9 +90,14 @@ public enum Disk {
         }
     }
 
-    /// Half files that a crash left in the folder. Only the app's own: the beginning and the length of the name are its.
+    /// The disk a file is on, from its path alone: asking the disk could take long.
+    static func volume(_ url: URL) -> String { let c = url.pathComponents; return c.count > 2 && c[1] == "Volumes" ? c[2] : "" }
+    /// Half files that a crash left in the folder. Not those of today: another Mac may be writing them. Only the app's own: the beginning and the length of the name are its.
     static func sweep(_ folder: URL) {
-        for n in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where n.hasPrefix(partial) && UUID(uuidString: String(n.dropFirst(partial.count))) != nil { unlink(folder.appendingPathComponent(n).path) }
+        for n in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where n.hasPrefix(partial) && UUID(uuidString: String(n.dropFirst(partial.count))) != nil {
+            let f = folder.appendingPathComponent(n)
+            if let s = stamp(f), Date().timeIntervalSince1970 - Double(s.seconds) > 86_400 { unlink(f.path) }
+        }
     }
     static func sync(_ folder: URL) {
         let f = Darwin.open(folder.path, O_RDONLY)

@@ -50,31 +50,43 @@ public struct Library: Sendable {
         if absent.isEmpty { unlink(deskFile.path) } else { try save(open: absent) }
         tidy(keeping: absent)
     }
-    /// Which of the pictures are there, with the same contents. A disk or server that does not answer in time counts as not there.
-    public func look(_ all: [Picture], within seconds: Double = 5) async -> (here: [Picture], absent: [Picture]) {
-        // Each disk by itself, so that one that hangs does not hide the others
-        let disks = Dictionary(grouping: all) { p in let c = p.file.pathComponents; return c.count > 2 && c[1] == "Volumes" ? c[2] : "" }
-        let found = await withTaskGroup(of: [String: Picture].self) { g in
-            for (_, some) in disks {
+    /// Which of the pictures are there, with the same contents. A disk or server that says nothing for so many seconds counts as not there; what it said before counts.
+    public func look(_ all: [Picture], within seconds: Double = 5) async -> (here: [Picture], absent: [Picture]) { await look(all, within: seconds) { Disk.stamp($0) } }
+    func look(_ all: [Picture], within seconds: Double, _ stamp: @escaping @Sendable (URL) -> Stamp?) async -> (here: [Picture], absent: [Picture]) {
+        let found = Found()
+        await withTaskGroup(of: Void.self) { g in
+            // Each disk by itself, so that one that hangs does not hide the others
+            for (disk, some) in Dictionary(grouping: all, by: { Disk.volume($0.file) }) {
                 g.addTask {
-                    let t = Task { try await apart { _ in
-                        var r: [String: Picture] = [:]
+                    found.hear(disk)
+                    let t = Task { try await apart { isOff in
                         for p in some {
-                            guard let now = Disk.stamp(p.file) else { continue }
-                            if now == p.stamp { r[p.id] = p } else if now.isAlike(p.stamp), let again = try? Picture.open(p.file), again.info == p.info { r[p.id] = p.with(again.stamp) }
+                            let now = stamp(p.file)
+                            if isOff() { return }
+                            // Another number alone does not make another file: some servers, and copies of a whole disk, give new ones
+                            if let now, now == p.stamp || now.isAlike(p.stamp) { found.add(p.with(now)) }
+                            found.hear(disk)
                         }
-                        return r
                     } }
-                    let limit = Task { try await Task.sleep(for: .seconds(seconds)); t.cancel() }
-                    defer { limit.cancel() }
-                    return (try? await t.value) ?? [:]
+                    let watch = Task {
+                        while found.silence(disk) < seconds { try await Task.sleep(for: .seconds(min(0.1, seconds / 4))) }
+                        t.cancel()
+                    }
+                    _ = await t.result
+                    watch.cancel()
                 }
             }
-            var r: [String: Picture] = [:]
-            for await x in g { r.merge(x) { a, _ in a } }
-            return r
         }
-        return (all.compactMap { found[$0.id] }, all.filter { found[$0.id] == nil })
+        let here = found.all
+        return (all.compactMap { here[$0.id] }, all.filter { here[$0.id] == nil })
+    }
+    private final class Found: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pictures: [String: Picture] = [:], heard: [String: Date] = [:]
+        var all: [String: Picture] { lock.withLock { pictures } }
+        func add(_ p: Picture) { lock.withLock { pictures[p.id] = p } }
+        func hear(_ disk: String) { lock.withLock { heard[disk] = Date() } }
+        func silence(_ disk: String) -> Double { lock.withLock { heard[disk].map { Date().timeIntervalSince($0) } ?? 0 } }
     }
     /// A list that was put aside may still need its pictures.
     private var hasDamaged: Bool { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).contains { $0.contains(".damaged-") } }
