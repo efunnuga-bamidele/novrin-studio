@@ -16,6 +16,8 @@ public struct Job: Identifiable, Equatable, Sendable {
     public init(id: String, file: URL, stamp: Stamp, info: PictureInfo, steps: Steps, place: Place, strokes: [Stroke]) {
         self.id = id; self.file = file; self.stamp = stamp; self.info = info; self.steps = steps; self.place = place; self.strokes = strokes
     }
+    /// Its bytes, when the file is still the one that was opened. Blocks.
+    public func read() throws(Trouble) -> Data { try PictureFile.read(file, expecting: stamp).0 }
     public func plan() throws(Trouble) -> Plan { try Plan(info.dots, place, steps.size) }
 }
 
@@ -74,6 +76,11 @@ public struct Maker: Sendable {
     /// The upright picture as it is.
     public func original(_ data: Data, _ info: PictureInfo, side: Int) throws(Trouble) -> CGImage { try bitmap(PictureFile.picture(data, info, side: side), Colours.p3.space, isDeep: false, isOpaque: false) }
 
+    /// The upright picture for the brush: what is taken away is dark and red.
+    public func outline(_ job: Job, _ data: Data, side: Int, found: Mask) throws(Trouble) -> CGImage {
+        try bitmap(Renderer.outline(PictureFile.picture(data, job.info, side: side), found.painted(job.strokes), job.steps.cut), Colours.p3.space, isDeep: false, isOpaque: false)
+    }
+
     /// The result as a file.
     public func make(_ job: Job, _ data: Data, _ out: Output, found: Mask? = nil) throws(Trouble) -> Data {
         let plan = try job.plan(), long = max(plan.result.width, plan.result.height)
@@ -81,8 +88,7 @@ public struct Maker: Sendable {
         var drawn = Renderer.draw(i, job.steps, plan)
         var isOpaque = Renderer.isOpaque(job.info, job.steps)
         if !out.format.hasAlpha, !isOpaque {
-            let s = job.steps.size, sheet = s.kind == .box && s.how == .margin ? s.margin : .white
-            drawn = drawn.composited(over: CIImage(color: Renderer.colour(sheet)).cropped(to: drawn.extent))
+            drawn = drawn.composited(over: CIImage(color: Renderer.colour(.white)).cropped(to: drawn.extent))
             isOpaque = true
         }
         let colours = out.isWeb ? .sRGB : job.info.colours

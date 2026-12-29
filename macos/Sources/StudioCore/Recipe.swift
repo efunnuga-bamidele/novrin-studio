@@ -105,6 +105,33 @@ public struct Part: Equatable, Hashable, Sendable {
     }
 }
 
+public extension Part {
+    /// One side or corner pulled by a part of the frame. `across` and `down` name it: −1 left or top, 1 right or bottom, 0 neither; both 0 moves the whole.
+    /// `shape`: width by height, both as parts of the frame, that is kept.
+    func pulled(_ across: Int, _ down: Int, by dx: Double, _ dy: Double, shape: Double? = nil) -> Part {
+        guard dx.isFinite, dy.isFinite else { return self }
+        let least = 0.02
+        if across == 0, down == 0 { return Part(x: min(1 - width, max(0, x + dx)), y: min(1 - height, max(0, y + dy)), width: width, height: height) }
+        var l = x, t = y, r = x + width, b = y + height
+        if across < 0 { l = min(r - least, max(0, l + dx)) } else if across > 0 { r = max(l + least, min(1, r + dx)) }
+        if down < 0 { t = min(b - least, max(0, t + dy)) } else if down > 0 { b = max(t + least, min(1, b + dy)) }
+        guard let shape, shape.isFinite, shape > 0 else { return Part(x: l, y: t, width: r - l, height: b - t).proper }
+        // The side across stays where it is; without one, the middle does
+        var w = across == 0 ? (b - t) * shape : r - l, h = across == 0 ? b - t : (r - l) / shape
+        let mx = x + width / 2, my = y + height / 2
+        let roomX = across < 0 ? x + width : across > 0 ? 1 - x : 2 * min(mx, 1 - mx), roomY = down < 0 ? y + height : down > 0 ? 1 - y : 2 * min(my, 1 - my)
+        let k = min(1, roomX / w, roomY / h)
+        w *= k; h *= k
+        return Part(x: across < 0 ? x + width - w : across > 0 ? x : mx - w / 2, y: down < 0 ? y + height - h : down > 0 ? y : my - h / 2, width: w, height: h).proper
+    }
+    /// The largest of this shape inside it, in its middle.
+    func shaped(_ shape: Double) -> Part {
+        guard shape.isFinite, shape > 0 else { return self }
+        let w = min(width, height * shape), h = w / shape
+        return Part(x: x + (width - w) / 2, y: y + (height - h) / 2, width: w, height: h).proper
+    }
+}
+
 /// One line of the brush.
 public struct Stroke: Codable, Equatable, Hashable, Sendable {
     /// True keeps what is under it, false takes it away.

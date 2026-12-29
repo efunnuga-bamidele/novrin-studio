@@ -31,7 +31,7 @@ enum Renderer {
         // Also when it is clear, the sheet has its full size
         p = p.composited(over: ground(steps, i.ground, sheet) ?? CIImage(color: .clear).cropped(to: sheet))
         p = framed(p, steps.frame, sheet)
-        if let m = mark(steps.mark, i.mark, sheet) { p = m.composited(over: p) }
+        if let m = mark(steps.mark, i.mark, steps.frame, sheet) { p = m.composited(over: p) }
         return p.cropped(to: sheet)
     }
     /// Whether every dot of the result is there, so that the file needs no transparency.
@@ -162,6 +162,14 @@ enum Renderer {
         return blend(p, over: clamp.outputImage!.composited(over: blurred(p)), shape)
     }
 
+    static func outline(_ p: CIImage, _ m: Mask, _ c: Steps.Cut) -> CIImage {
+        let f = CIFilter.blendWithMask(), dark = CIImage(color: colour(Tint(0x5A0A1E), 0.8)).cropped(to: p.extent)
+        f.inputImage = p
+        f.backgroundImage = dark.composited(over: p)
+        f.maskImage = shaped(m, c, to: p.extent)
+        return f.outputImage!.cropped(to: p.extent)
+    }
+
     // MARK: Place and size
 
     /// Turned, mirrored, straightened, cropped and in its size, at its place on the sheet.
@@ -232,8 +240,12 @@ enum Renderer {
         f.color = c
         return f.outputImage!
     }
+    private static func frame(_ f: Steps.Frame, _ sheet: CGRect) -> (radius: Double, width: Double) {
+        let short = min(sheet.width, sheet.height)
+        return (f.round * short / 2, (f.width * short / 5).rounded())
+    }
     private static func framed(_ i: CIImage, _ f: Steps.Frame, _ sheet: CGRect) -> CIImage {
-        let short = min(sheet.width, sheet.height), radius = f.round * short / 2, width = (f.width * short / 5).rounded()
+        let (radius, width) = frame(f, sheet)
         var p = i
         if width >= 1 {
             let ring = CIImage(color: colour(f.colour)).cropped(to: sheet).applyingFilter("CISourceOutCompositing", parameters: [kCIInputBackgroundImageKey: rounded(sheet.insetBy(dx: width, dy: width), max(0, radius - width), .white)])
@@ -245,8 +257,10 @@ enum Renderer {
 
     // MARK: Watermark
 
-    private static func mark(_ m: Steps.Mark, _ picture: CIImage?, _ sheet: CGRect) -> CIImage? {
+    private static func mark(_ m: Steps.Mark, _ picture: CIImage?, _ f: Steps.Frame, _ all: CGRect) -> CIImage? {
         var i: CIImage
+        // Inside the frame, and at a corner clear of its rounding
+        let border = frame(f, all), sheet = all.insetBy(dx: border.width, dy: border.width)
         let width = max(4, m.size * sheet.width)
         switch m.kind {
         case .none: return nil
@@ -263,8 +277,9 @@ enum Renderer {
         fade.aVector = CIVector(x: 0, y: 0, z: 0, w: m.strength)
         i = fade.outputImage!
         if m.tilt != 0 { i = i.transformed(by: CGAffineTransform(rotationAngle: m.tilt * .pi / 180)) }
-        let e = i.extent, edge = 0.03 * min(sheet.width, sheet.height), column = Double(m.place % 3), row = Double(m.place / 3)
-        let x = edge + (sheet.width - 2 * edge - e.width) * column / 2, y = edge + (sheet.height - 2 * edge - e.height) * (2 - row) / 2
+        let e = i.extent, column = Double(m.place % 3), row = Double(m.place / 3), isCorner = column != 1 && row != 1
+        let edge = 0.03 * min(all.width, all.height) + (isCorner ? max(0, border.radius - border.width) * 0.3 : 0)
+        let x = sheet.minX + edge + (sheet.width - 2 * edge - e.width) * column / 2, y = sheet.minY + edge + (sheet.height - 2 * edge - e.height) * (2 - row) / 2
         return i.transformed(by: CGAffineTransform(translationX: (x - e.minX).rounded(), y: (y - e.minY).rounded())).cropped(to: sheet)
     }
     private static func text(_ m: Steps.Mark, width: Double, most: Double) -> CIImage? {

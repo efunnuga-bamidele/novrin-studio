@@ -42,6 +42,9 @@ import Testing
         #expect(b.isNear(600, 560, before[600, 560], 2))
         // Beside the yellow duck the blurred wall stays a wall: no yellow glow
         #expect(b[640, 330][2] > before[640, 330][2] - 25, "\(b[640, 330]) was \(before[640, 330])")
+        // Nor does a white label shine beside the bottle
+        let e = Drawings.file(Drawings.scene(.bottle, hue: 1), .png), was = Pixels(decode(e)), h = Pixels(decode(try make(e, Self.cut { $0.ground = .blur; $0.blur = 0.4 })))
+        #expect([730, 740, 760, 470, 460, 440].allSatisfy { h.isNear($0, 520, was[$0 + ($0 < 600 ? -40 : 40), 520], 14) }, "\([730, 740, 760, 470, 460, 440].map { h[$0, 520] }) was \(was[770, 520])")
         // The background goes under the margin too, and keeps its colour whatever happens to the light
         let m = Pixels(decode(try make(d, steps { $0.cut.isOn = true; $0.cut.ground = .colour; $0.cut.colour = Tint(0xFFFFFF); $0.size = .init(box: 500, 500, .margin); $0.size.margin = .black; $0.tone.light = -0.8 })))
         #expect(m[5, 5] == [255, 255, 255, 255] && m[5, 250] == [255, 255, 255, 255])

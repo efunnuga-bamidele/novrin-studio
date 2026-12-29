@@ -103,6 +103,27 @@ import UniformTypeIdentifiers
         #expect(j.isNear(0, 0, [255, 255, 255, 255], 6), "white in a JPEG, not black")
     }
 
+    @Test func aWatermarkStaysInsideTheFrame() throws {
+        // Black words on a white frame would show at once
+        let d = Drawings.file(Drawings.plain(800, 600, Tint(0x3377AA)), .png)
+        for place in [0, 2, 5, 6, 8] {
+            let p = Pixels(decode(try make(d, steps { $0.frame.width = 0.5; $0.frame.round = 0.4; $0.mark.kind = .text; $0.mark.text = "Novrin"; $0.mark.size = 0.4; $0.mark.strength = 1; $0.mark.colour = .black; $0.mark.place = place })))
+            var inside = 0, outside = 0
+            for y in 0..<600 { for x in 0..<800 where p[x, y][3] > 250 && p[x, y][0] + p[x, y][1] + p[x, y][2] < 60 { if (60..<740).contains(x), (60..<540).contains(y) { inside += 1 } else { outside += 1 } } }
+            #expect(inside > 500 && outside == 0)
+        }
+    }
+    @Test func cuttingCanBePulled() {
+        let a = Part(x: 0.2, y: 0.2, width: 0.4, height: 0.4)
+        #expect(a.pulled(0, 0, by: 5, -5) == Part(x: 0.6, y: 0, width: 0.4, height: 0.4))
+        let thin = a.pulled(-1, 0, by: 5, 0), large = a.pulled(1, 1, by: 9, 9)
+        #expect(abs(thin.width - 0.02) < 1e-9 && abs(thin.x - 0.58) < 1e-9 && abs(large.x - 0.2) < 1e-9 && abs(large.width - 0.8) < 1e-9 && abs(large.height - 0.8) < 1e-9)
+        for (x, y) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] { for d in [-0.9, -0.1, 0.05, 0.7] { for shape in [0.4, 1, 2.5] {
+            let p = a.shaped(shape).pulled(x, y, by: d, d, shape: shape)
+            #expect(p == p.proper && p.width > 0 && (abs(p.width / p.height - shape) < 0.001 || p.width <= 0.011 || p.height <= 0.011))
+        } } }
+        #expect(Part.whole.shaped(0.5) == Part(x: 0.25, y: 0, width: 0.5, height: 1))
+    }
     @Test func watermarksSitWhereTheyShould() throws {
         let d = Drawings.file(Drawings.plain(600, 400, .black), .png)
         for place in 0..<9 {

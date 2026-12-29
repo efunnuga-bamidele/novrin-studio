@@ -35,7 +35,7 @@ The order is fixed, so that a recipe gives the same result however it was put to
 | 10 | Sharpness | `CIUnsharpMask` | dots of the result |
 | 11 | Background | Clear, a colour, or a picture that fills the sheet | |
 | 12 | Corners and frame | Rounded corners, a frame lying on the edge: the size stays exact | parts of the short side |
-| 13 | Watermark | Text or a picture, nine places, size, strength | parts of the result |
+| 13 | Watermark | Text or a picture, nine places inside the frame, size, strength | parts of the result |
 
 A step that is at zero is left out, not calculated with zero: a picture without steps comes out with the same dots.
 
@@ -57,7 +57,7 @@ Measured on drawn things whose outline is known (a mug with a handle, a bottle, 
 - **Export**, "the picture's own" (standard): sRGB, Display P3, Adobe RGB, ProPhoto or ITU-R 2020 stay what they are. Any other profile is converted: to Display P3 when it is wider than sRGB, otherwise to sRGB. Grey, indexed and CMYK pictures become sRGB. "sRGB for the web" converts everything.
 - **Depth**: PNG and TIFF keep 16 bits when the original has more than 8. JPEG and HEIC are written with 8.
 - **HDR** brightness (gain maps, HLG, PQ) is not kept: the normal picture is used.
-- **Transparency** is kept in PNG, HEIC and TIFF. In JPEG it becomes the colour of the margin, white when none was chosen.
+- **Transparency** is kept in PNG, HEIC and TIFF. In JPEG it becomes white.
 
 ## Enlarging: what macOS offers
 
@@ -131,9 +131,17 @@ A pattern with `{name}`, `{number}`, `{date}`, `{width}` and `{height}`. `/`, `:
 
 ## Where the work lives
 
-The list of open pictures with their steps and strokes is saved two seconds after a change into the app's folder. After a crash it is opened again. After a normal end it is gone; when something was changed and not exported, the app asks first. Pasted pictures and those that come from Photos or Mail have no file of their own; they are kept in the app's folder until then.
+The list of open pictures with their steps and strokes is saved two seconds after a change into the app's folder. After a crash it is opened again. After a normal end it is gone; when something was changed and not exported, the app asks first, and can keep everything for the next time. Pictures that were moved or changed meanwhile are named and left out. Pasted pictures and those that come from Photos or Mail have no file of their own; they are kept in the app's folder until then.
+
+Pictures for backgrounds and watermarks that no recipe and no open picture uses are thrown away at the next start.
 
 Only one copy of the app works at a time.
+
+## The window
+
+The list of pictures at the left, the picture in the middle, the tools at the right. A change goes to all picked pictures; brush strokes only to the one that is shown. Cropping pulls a frame over the straightened picture and can keep a shape; picked pictures of another shape get the largest part of it with that shape. While the brush is on, the upright original is shown and what is taken away is dark red. The middle shows at most 8,192 dots on a side; the export has all of them.
+
+A recipe is first shown on up to six of the pictures it is meant for, before and after, and used only then. Before an export every new name is listed beside the old one with its measures. The size of a single file is that of a real one, made for this; for many it is worked out from up to three and called "about".
 
 ## Work beside the window
 

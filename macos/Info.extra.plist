@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>To open pictures and save results on the Desktop.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>To open pictures and save results in Documents.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>To open pictures and save results in Downloads.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>To open pictures and save results on this disk.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>To open pictures and save results on this server.</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Picture</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<!-- The wide kind, not the exact ones: so "Open With" offers this app, and the standard app stays what it was -->
+				<string>public.image</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

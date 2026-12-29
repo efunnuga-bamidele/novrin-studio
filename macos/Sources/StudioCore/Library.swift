@@ -52,6 +52,12 @@ public struct Library: Sendable {
         let keep = Set(all.filter(\.isOwn).map { $0.file.resolvingSymlinksInPath().path })
         for f in (try? FileManager.default.contentsOfDirectory(at: pasted, includingPropertiesForKeys: nil)) ?? [] where !keep.contains(f.resolvingSymlinksInPath().path) { try? FileManager.default.removeItem(at: f) }
     }
+    /// Takes away pictures for backgrounds and watermarks that nothing uses any more, and what arrived only halfway.
+    public func tidy(assets keep: Set<String>) {
+        for f in (try? FileManager.default.contentsOfDirectory(at: assets.folder, includingPropertiesForKeys: nil)) ?? [] where !keep.contains(f.lastPathComponent) { try? FileManager.default.removeItem(at: f) }
+        for f in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where f.lastPathComponent.hasPrefix(Self.arriving) { try? FileManager.default.removeItem(at: f) }
+    }
+    public static let arriving = "Arriving-"
     /// A picture without a file of its own gets one here.
     public func keep(_ data: Data, title: String) throws -> Picture {
         let info = try PictureFile.inspect(data)

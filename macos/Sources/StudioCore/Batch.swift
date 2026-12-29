@@ -73,7 +73,7 @@ public struct Batch: Sendable {
     }
     private func make(_ t: Item, _ ending: String) async throws -> URL {
         let job = t.job
-        let data = try await apart { _ in try PictureFile.read(job.file, expecting: job.stamp).0 }
+        let data = try await apart { _ in try job.read() }
         let made = try await work.run(.later) { try maker.make(job, data, output) }
         return try await apart { isOff in try put(made, t.name, ending, isOff) }
     }
