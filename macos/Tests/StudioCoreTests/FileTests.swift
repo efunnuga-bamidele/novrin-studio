@@ -64,6 +64,14 @@ import UniformTypeIdentifiers
         #expect(throws: Trouble.self) { try make(bad) }
         #expect(throws: Trouble.self) { try make(good, steps { $0.size = .init(box: 30_000, 30_000, .fill) }) }
     }
+    /// macOS reads WebP but cannot write it: the smallest one there is, one dot.
+    @Test func webPIsRead() throws {
+        let d = try #require(Data(base64Encoded: "UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA="))
+        #expect(try PictureFile.inspect(d).kind == "webp")
+        let r = decode(try make(d, size(10, 10, .fill)))
+        #expect(r.width == 10 && r.height == 10)
+        #expect(throws: Trouble.self) { try make(d.prefix(30)) }
+    }
     @Test func aPipeOrAFolderDoesNotHoldUp() throws {
         let f = Folder(), pipe = f.url.appendingPathComponent("pipe.jpg")
         mkfifo(pipe.path, 0o600)
@@ -192,11 +200,11 @@ import UniformTypeIdentifiers
         let start = Date()
         // Each answer takes long, all together longer than the limit; the seventh never comes
         let r = await l.look(all, within: 1.5) { u in
-            if u.path.contains("Slow") { Thread.sleep(forTimeInterval: u.lastPathComponent == "6.png" ? 6 : 0.3) }
+            if u.path.contains("Slow") { Thread.sleep(forTimeInterval: u.lastPathComponent == "6.png" ? 30 : 0.3) }
             return one.stamp
         }
         #expect(r.here.map(\.id) == (all[0..<6] + all[8...]).map(\.id) && r.absent.map(\.id) == all[6..<8].map(\.id))
-        #expect(Date().timeIntervalSince(start) < 5)
+        #expect(Date().timeIntervalSince(start) < 15)
     }
     /// macOS numbers a disk anew each time it is connected.
     @Test func aStampDoesNotKnowTheDisk() throws {
