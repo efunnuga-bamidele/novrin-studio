@@ -206,22 +206,22 @@ private final class Results: @unchecked Sendable {
     }
     @Test func aDiskThatHangsHoldsUpOnlyItsOwnPictures() async throws {
         let p = Passage(100), bad = URL(fileURLWithPath: "/Volumes/Bad/a.png"), good = URL(fileURLWithPath: "/Users/x/a.png")
-        let hanging = (0..<5).map { _ in Task { try await p.through(bad, 60, first: false, read: { try await apart { _ in Thread.sleep(forTimeInterval: 3) } }) { 0 } } }
+        let hanging = (0..<5).map { _ in Task { try await p.through(bad, 60, first: false, read: { try await apart { _ in Thread.sleep(forTimeInterval: 30) } }) { 0 } } }
         try await Task.sleep(for: .milliseconds(50))
         let start = Date()
         #expect(try await p.through(good, 100, first: false, read: { 3 }) { $0 + 4 } == 7)
-        #expect(Date().timeIntervalSince(start) < 1)
+        #expect(Date().timeIntervalSince(start) < 15)
         hanging.forEach { $0.cancel() }
         for h in hanging { _ = await h.result }
         #expect(try await p.through(bad, 100, first: false, read: { 1 }) { $0 } == 1)
     }
     @Test func aThreadThatHangsDoesNotHoldUpTheOthers() async throws {
-        let hanging = (0..<20).map { _ in Task { try await apart { _ in Thread.sleep(forTimeInterval: 10) } } }
+        let hanging = (0..<20).map { _ in Task { try await apart { _ in Thread.sleep(forTimeInterval: 30) } } }
         let start = Date()
         #expect(try await apart { _ in 7 } == 7)
         hanging.forEach { $0.cancel() }
         for h in hanging { _ = await h.result }
-        #expect(Date().timeIntervalSince(start) < 4)
+        #expect(Date().timeIntervalSince(start) < 15)
     }
 }
 

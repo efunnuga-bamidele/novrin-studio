@@ -58,8 +58,9 @@ public struct Library: Sendable {
             // Each disk by itself, so that one that hangs does not hide the others
             for (disk, some) in Dictionary(grouping: all, by: { Disk.volume($0.file) }) {
                 g.addTask {
-                    found.hear(disk)
                     let t = Task { try await apart { isOff in
+                        // The clock starts when the disk is asked, not when a busy Mac gets round to it
+                        found.hear(disk)
                         for p in some {
                             let now = stamp(p.file)
                             if isOff() { return }
